@@ -1,12 +1,40 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Usage: ./docker-setup.sh [--instance <name>] [--port <base-port>]
+#
+# Multi-instance support:
+#   --instance <name>   Instance name for isolation (default: none/single instance)
+#   --port <port>       Base gateway port (default: 18789)
+#
+# For advanced multi-instance management, use docker-instance.sh instead.
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$ROOT_DIR/docker-compose.yml"
 EXTRA_COMPOSE_FILE="$ROOT_DIR/docker-compose.extra.yml"
 IMAGE_NAME="${CLAWDBOT_IMAGE:-moltbot:local}"
 EXTRA_MOUNTS="${CLAWDBOT_EXTRA_MOUNTS:-}"
 HOME_VOLUME_NAME="${CLAWDBOT_HOME_VOLUME:-}"
+INSTANCE_NAME=""
+
+# Parse arguments
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --instance)
+      INSTANCE_NAME="$2"
+      shift 2
+      ;;
+    --port)
+      CLAWDBOT_GATEWAY_PORT="$2"
+      shift 2
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      echo "Usage: $0 [--instance <name>] [--port <base-port>]" >&2
+      exit 1
+      ;;
+  esac
+done
 
 require_cmd() {
   if ! command -v "$1" >/dev/null 2>&1; then
@@ -21,16 +49,30 @@ if ! docker compose version >/dev/null 2>&1; then
   exit 1
 fi
 
-mkdir -p "${CLAWDBOT_CONFIG_DIR:-$HOME/.clawdbot}"
-mkdir -p "${CLAWDBOT_WORKSPACE_DIR:-$HOME/clawd}"
+# Apply instance-specific paths if instance name is provided
+if [[ -n "$INSTANCE_NAME" ]]; then
+  CLAWDBOT_CONFIG_DIR="${CLAWDBOT_CONFIG_DIR:-$HOME/.clawdbot-$INSTANCE_NAME}"
+  CLAWDBOT_WORKSPACE_DIR="${CLAWDBOT_WORKSPACE_DIR:-$HOME/clawd-$INSTANCE_NAME}"
+else
+  CLAWDBOT_CONFIG_DIR="${CLAWDBOT_CONFIG_DIR:-$HOME/.clawdbot}"
+  CLAWDBOT_WORKSPACE_DIR="${CLAWDBOT_WORKSPACE_DIR:-$HOME/clawd}"
+fi
 
-export CLAWDBOT_CONFIG_DIR="${CLAWDBOT_CONFIG_DIR:-$HOME/.clawdbot}"
-export CLAWDBOT_WORKSPACE_DIR="${CLAWDBOT_WORKSPACE_DIR:-$HOME/clawd}"
+mkdir -p "$CLAWDBOT_CONFIG_DIR"
+mkdir -p "$CLAWDBOT_WORKSPACE_DIR"
+
+export CLAWDBOT_CONFIG_DIR
+export CLAWDBOT_WORKSPACE_DIR
 export CLAWDBOT_GATEWAY_PORT="${CLAWDBOT_GATEWAY_PORT:-18789}"
-export CLAWDBOT_BRIDGE_PORT="${CLAWDBOT_BRIDGE_PORT:-18790}"
+
+# Derive ports from base gateway port (matches src/config/port-defaults.ts)
+export CLAWDBOT_BRIDGE_PORT="${CLAWDBOT_BRIDGE_PORT:-$((CLAWDBOT_GATEWAY_PORT + 1))}"
+export CLAWDBOT_BROWSER_CONTROL_PORT="${CLAWDBOT_BROWSER_CONTROL_PORT:-$((CLAWDBOT_GATEWAY_PORT + 2))}"
+export CLAWDBOT_CANVAS_HOST_PORT="${CLAWDBOT_CANVAS_HOST_PORT:-$((CLAWDBOT_GATEWAY_PORT + 4))}"
 export CLAWDBOT_GATEWAY_BIND="${CLAWDBOT_GATEWAY_BIND:-lan}"
 export CLAWDBOT_IMAGE="$IMAGE_NAME"
 export CLAWDBOT_DOCKER_APT_PACKAGES="${CLAWDBOT_DOCKER_APT_PACKAGES:-}"
+export CLAWDBOT_INSTANCE_NAME="$INSTANCE_NAME"
 
 if [[ -z "${CLAWDBOT_GATEWAY_TOKEN:-}" ]]; then
   if command -v openssl >/dev/null 2>&1; then
@@ -158,12 +200,15 @@ upsert_env "$ENV_FILE" \
   CLAWDBOT_WORKSPACE_DIR \
   CLAWDBOT_GATEWAY_PORT \
   CLAWDBOT_BRIDGE_PORT \
+  CLAWDBOT_BROWSER_CONTROL_PORT \
+  CLAWDBOT_CANVAS_HOST_PORT \
   CLAWDBOT_GATEWAY_BIND \
   CLAWDBOT_GATEWAY_TOKEN \
   CLAWDBOT_IMAGE \
   CLAWDBOT_EXTRA_MOUNTS \
   CLAWDBOT_HOME_VOLUME \
-  CLAWDBOT_DOCKER_APT_PACKAGES
+  CLAWDBOT_DOCKER_APT_PACKAGES \
+  CLAWDBOT_INSTANCE_NAME
 
 echo "==> Building Docker image: $IMAGE_NAME"
 docker build \
@@ -200,10 +245,21 @@ docker compose "${COMPOSE_ARGS[@]}" up -d moltbot-gateway
 echo ""
 echo "Gateway running with host port mapping."
 echo "Access from tailnet devices via the host's tailnet IP."
+if [[ -n "$INSTANCE_NAME" ]]; then
+  echo "Instance: $INSTANCE_NAME"
+fi
 echo "Config: $CLAWDBOT_CONFIG_DIR"
 echo "Workspace: $CLAWDBOT_WORKSPACE_DIR"
 echo "Token: $CLAWDBOT_GATEWAY_TOKEN"
 echo ""
+echo "Port allocation:"
+echo "  Gateway:         $CLAWDBOT_GATEWAY_PORT"
+echo "  Bridge:          $CLAWDBOT_BRIDGE_PORT"
+echo "  Browser Control: $CLAWDBOT_BROWSER_CONTROL_PORT"
+echo "  Canvas Host:     $CLAWDBOT_CANVAS_HOST_PORT"
+echo ""
 echo "Commands:"
 echo "  ${COMPOSE_HINT} logs -f moltbot-gateway"
 echo "  ${COMPOSE_HINT} exec moltbot-gateway node dist/index.js health --token \"$CLAWDBOT_GATEWAY_TOKEN\""
+echo ""
+echo "For multi-instance management, use: ./docker-instance.sh help"

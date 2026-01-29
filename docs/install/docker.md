@@ -199,6 +199,159 @@ docker compose exec moltbot-gateway node dist/index.js health --token "$CLAWDBOT
 scripts/e2e/onboard-docker.sh
 ```
 
+## Multi-Instance Support
+
+Run multiple isolated Moltbot gateways on the same host using the multi-instance manager.
+
+### Why multi-instance?
+
+- **Rescue bot**: A second gateway to debug/fix the primary if it becomes unresponsive
+- **Environment isolation**: Separate dev/staging/production gateways
+- **Per-user gateways**: Different configurations for different users or teams
+- **Testing**: Run multiple versions side-by-side
+
+### Port allocation
+
+Each instance uses a base port and derives additional ports automatically:
+
+| Port | Offset | Default | Description |
+|------|--------|---------|-------------|
+| Gateway | base | 18789 | Main gateway API |
+| Bridge | base + 1 | 18790 | Bridge service |
+| Browser Control | base + 2 | 18791 | Browser automation control |
+| Canvas Host | base + 4 | 18793 | Canvas/UI host |
+| CDP Range | base + 11 to base + 110 | 18800-18899 | Chrome DevTools Protocol |
+
+Minimum spacing between instances: **200 ports** (prevents derived port conflicts).
+
+### Quick start (multi-instance manager)
+
+```bash
+# Create instances
+./docker-instance.sh create main 18789
+./docker-instance.sh create rescue 19000
+./docker-instance.sh create dev 19200
+
+# Run onboarding for each
+./docker-instance.sh cli main onboard --no-install-daemon
+./docker-instance.sh cli rescue onboard --no-install-daemon
+
+# Start instances
+./docker-instance.sh start main
+./docker-instance.sh start rescue
+
+# Check status
+./docker-instance.sh status
+```
+
+### Instance manager commands
+
+```bash
+./docker-instance.sh create <name> [port]   # Create new instance
+./docker-instance.sh start <name>           # Start instance
+./docker-instance.sh stop <name>            # Stop instance
+./docker-instance.sh restart <name>         # Restart instance
+./docker-instance.sh logs <name> [-f]       # View logs
+./docker-instance.sh status [name]          # Show status
+./docker-instance.sh cli <name> [cmd...]    # Run CLI command
+./docker-instance.sh remove <name> [--force] # Remove instance
+./docker-instance.sh list                   # List all instances
+```
+
+### Data isolation
+
+Each instance stores data separately:
+
+```
+./data/
+  main/
+    config/      # ~/.clawdbot equivalent
+    workspace/   # ~/clawd equivalent
+  rescue/
+    config/
+    workspace/
+  dev/
+    config/
+    workspace/
+```
+
+### Alternative: docker-setup.sh with --instance
+
+For simpler use cases, use docker-setup.sh directly:
+
+```bash
+# Main instance (default)
+./docker-setup.sh
+
+# Rescue instance on different port
+./docker-setup.sh --instance rescue --port 19000
+
+# Dev instance
+./docker-setup.sh --instance dev --port 19200
+```
+
+### Environment variables
+
+| Variable | Description |
+|----------|-------------|
+| `CLAWDBOT_IMAGE` | Docker image (default: `moltbot:local`) |
+| `CLAWDBOT_DATA_DIR` | Base data directory (default: `./data`) |
+| `CLAWDBOT_GATEWAY_PORT` | Base gateway port |
+| `CLAWDBOT_GATEWAY_BIND` | Bind mode: `loopback`, `lan`, or IP |
+| `CLAWDBOT_GATEWAY_TOKEN` | Authentication token |
+
+### Using docker-compose.multi.yml directly
+
+For custom Docker Compose workflows:
+
+```bash
+# Set instance environment
+export INSTANCE=mybot
+export CLAWDBOT_GATEWAY_PORT=18789
+export CLAWDBOT_GATEWAY_TOKEN=$(openssl rand -hex 32)
+export CLAWDBOT_BRIDGE_PORT=18790
+export CLAWDBOT_BROWSER_CONTROL_PORT=18791
+export CLAWDBOT_CANVAS_HOST_PORT=18793
+
+# Start
+docker compose -f docker-compose.multi.yml up -d gateway
+
+# Run CLI commands
+docker compose -f docker-compose.multi.yml --profile cli run --rm cli channels status
+```
+
+### Networking between instances
+
+Each instance runs in its own Docker network (`moltbot-<instance>-network`). To communicate between instances:
+
+1. **Host networking**: Access via `host.docker.internal:<port>` or the host IP
+2. **Shared network**: Create a shared network and attach instances to it
+
+```bash
+# Create shared network
+docker network create moltbot-shared
+
+# Connect instances (after starting)
+docker network connect moltbot-shared moltbot-main-gateway
+docker network connect moltbot-shared moltbot-rescue-gateway
+```
+
+### Health checks
+
+Each gateway container includes a health check. Monitor via:
+
+```bash
+docker ps --format "table {{.Names}}\t{{.Status}}"
+```
+
+Or check individual instances:
+
+```bash
+./docker-instance.sh status main
+```
+
+See also: [Multiple Gateways](/gateway/multiple-gateways) for non-Docker multi-gateway setups
+
 ### QR import smoke test (Docker)
 
 ```bash

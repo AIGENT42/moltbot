@@ -1,0 +1,98 @@
+# Multi-instance Docker Compose template
+# Usage: INSTANCE=mybot CLAWDBOT_GATEWAY_PORT=18789 docker compose -f docker-compose.multi.yml up -d
+#
+# Each instance needs:
+#   - Unique INSTANCE name (used for container naming and volume isolation)
+#   - Unique CLAWDBOT_GATEWAY_PORT (use 20+ port spacing between instances)
+#   - Derived ports are automatically calculated from gateway port
+#
+# Port allocation per instance:
+#   - Gateway:         CLAWDBOT_GATEWAY_PORT (base)
+#   - Bridge:          base + 1
+#   - Browser Control: base + 2
+#   - Canvas Host:     base + 4
+#   - CDP Range:       base + 11 to base + 110
+#
+# Example multi-instance setup:
+#   Instance 1: INSTANCE=main    CLAWDBOT_GATEWAY_PORT=18789  (uses 18789-18899)
+#   Instance 2: INSTANCE=rescue  CLAWDBOT_GATEWAY_PORT=19000  (uses 19000-19110)
+#   Instance 3: INSTANCE=dev     CLAWDBOT_GATEWAY_PORT=19200  (uses 19200-19310)
+
+x-instance-env: &instance-env
+  HOME: /home/node
+  TERM: xterm-256color
+  CLAWDBOT_GATEWAY_TOKEN: ${CLAWDBOT_GATEWAY_TOKEN}
+  CLAWDBOT_GATEWAY_PORT: ${CLAWDBOT_GATEWAY_PORT:-18789}
+  CLAUDE_AI_SESSION_KEY: ${CLAUDE_AI_SESSION_KEY:-}
+  CLAUDE_WEB_SESSION_KEY: ${CLAUDE_WEB_SESSION_KEY:-}
+  CLAUDE_WEB_COOKIE: ${CLAUDE_WEB_COOKIE:-}
+
+x-instance-volumes: &instance-volumes
+  - ${CLAWDBOT_CONFIG_DIR:-./data/${INSTANCE:-default}/config}:/home/node/.clawdbot
+  - ${CLAWDBOT_WORKSPACE_DIR:-./data/${INSTANCE:-default}/workspace}:/home/node/clawd
+
+services:
+  gateway:
+    container_name: moltbot-${INSTANCE:-default}-gateway
+    image: ${CLAWDBOT_IMAGE:-moltbot:local}
+    environment:
+      <<: *instance-env
+    volumes: *instance-volumes
+    ports:
+      # Gateway port (base)
+      - "${CLAWDBOT_GATEWAY_PORT:-18789}:${CLAWDBOT_GATEWAY_PORT:-18789}"
+      # Bridge port (base + 1)
+      - "${CLAWDBOT_BRIDGE_PORT:-18790}:${CLAWDBOT_BRIDGE_PORT:-18790}"
+      # Browser control port (base + 2) - needed for browser automation
+      - "${CLAWDBOT_BROWSER_CONTROL_PORT:-18791}:${CLAWDBOT_BROWSER_CONTROL_PORT:-18791}"
+      # Canvas host port (base + 4)
+      - "${CLAWDBOT_CANVAS_HOST_PORT:-18793}:${CLAWDBOT_CANVAS_HOST_PORT:-18793}"
+    init: true
+    restart: unless-stopped
+    command:
+      [
+        "node",
+        "dist/index.js",
+        "gateway",
+        "--bind",
+        "${CLAWDBOT_GATEWAY_BIND:-lan}",
+        "--port",
+        "${CLAWDBOT_GATEWAY_PORT:-18789}",
+      ]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "dist/index.js",
+          "health",
+          "--token",
+          "${CLAWDBOT_GATEWAY_TOKEN}",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    labels:
+      - "moltbot.instance=${INSTANCE:-default}"
+      - "moltbot.gateway.port=${CLAWDBOT_GATEWAY_PORT:-18789}"
+
+  cli:
+    container_name: moltbot-${INSTANCE:-default}-cli
+    image: ${CLAWDBOT_IMAGE:-moltbot:local}
+    profiles:
+      - cli
+    environment:
+      <<: *instance-env
+      BROWSER: echo
+    volumes: *instance-volumes
+    stdin_open: true
+    tty: true
+    init: true
+    entrypoint: ["node", "dist/index.js"]
+    labels:
+      - "moltbot.instance=${INSTANCE:-default}"
+
+networks:
+  default:
+    name: moltbot-${INSTANCE:-default}-network
