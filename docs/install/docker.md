@@ -58,6 +58,82 @@ It writes config/workspace on the host:
 
 Running on a VPS? See [Hetzner (Docker VPS)](/platforms/hetzner).
 
+## Multi-Instance Docker (docker-multi.sh)
+
+To run multiple isolated Moltbot instances on the same host with automatic port management:
+
+```bash
+./docker-multi.sh create <instance-name>
+```
+
+### Features
+
+- Automatic port allocation (gateway + bridge ports)
+- Isolated config and workspace per instance
+- Instance registry for management
+- Simple CLI for create/start/stop/remove operations
+
+### Commands
+
+```bash
+# Create a new instance (auto-assigns ports)
+./docker-multi.sh create prod
+
+# Create instance with custom port
+./docker-multi.sh create staging --port 19000
+
+# List all instances
+./docker-multi.sh list
+
+# View instance status
+./docker-multi.sh status prod
+
+# Start/stop/restart
+./docker-multi.sh start prod
+./docker-multi.sh stop prod
+./docker-multi.sh restart prod
+
+# View logs
+./docker-multi.sh logs prod -f
+
+# Run CLI commands in instance context
+./docker-multi.sh cli prod providers login
+./docker-multi.sh cli prod channels add --channel telegram --token "<token>"
+
+# Show port allocations
+./docker-multi.sh ports
+
+# Remove instance (prompts for confirmation)
+./docker-multi.sh remove prod
+
+# Force remove without confirmation
+./docker-multi.sh remove -f prod
+```
+
+### Port allocation
+
+Ports are automatically assigned starting from 18789 (configurable via `CLAWDBOT_BASE_PORT`):
+- Instance 1: gateway 18789, bridge 18790
+- Instance 2: gateway 18791, bridge 18792
+- etc.
+
+Use `--port` to specify a custom gateway port (bridge = gateway + 1).
+
+### Instance data locations
+
+Each instance has isolated directories under `~/.clawdbot/instances/<name>/`:
+- `config/` - instance configuration
+- `workspace/` - agent workspace
+- `.env` - instance environment variables
+
+### Environment variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `CLAWDBOT_IMAGE` | `moltbot:local` | Docker image to use |
+| `CLAWDBOT_BASE_PORT` | `18789` | Starting port for auto-allocation |
+| `CLAWDBOT_INSTANCES_DIR` | `~/.clawdbot/instances` | Base directory for instances |
+
 ### Manual flow (compose)
 
 ```bash
